@@ -28,6 +28,7 @@ class PerformanceMetrics:
     avg_trade_return: float
     var_95: float
     cvar_95: float
+    total_trades: int = 0
 
 
 class PerformanceAnalyzer:
@@ -35,17 +36,20 @@ class PerformanceAnalyzer:
     Comprehensive performance analysis for trading strategies.
     """
 
-    def __init__(self, equity_curve: pd.Series, trades: Optional[pd.DataFrame] = None):
+    def __init__(self, equity_curve, trades: Optional[pd.DataFrame] = None):
         """
         Initialize analyzer.
 
         Args:
-            equity_curve: Series of equity values
+            equity_curve: Series or list of equity values
             trades: Optional DataFrame of trade records
         """
-        self.equity = equity_curve
+        if isinstance(equity_curve, list):
+            self.equity = pd.Series(equity_curve)
+        else:
+            self.equity = equity_curve
         self.trades = trades
-        self.returns = equity.pct_change().dropna()
+        self.returns = self.equity.pct_change().dropna()
 
     def calculate_all_metrics(
         self,
@@ -76,7 +80,8 @@ class PerformanceAnalyzer:
             expectancy=self.expectancy(),
             avg_trade_return=self.avg_trade_return(),
             var_95=self.value_at_risk(0.95),
-            cvar_95=self.conditional_var(0.95)
+            cvar_95=self.conditional_var(0.95),
+            total_trades=len(self.trades) if self.trades is not None else 0
         )
 
         return metrics

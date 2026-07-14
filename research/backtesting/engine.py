@@ -393,13 +393,20 @@ class BacktestEngine:
                 pnl -= pnl * self.commission
                 capital += pnl
 
+                # Calculate pnl percentage
+                pnl_pct = (pnl / (entry_price * position_value / entry_price)) * 100 if entry_price > 0 else 0
+
                 trades.append({
                     'entry_time': entry_time,
                     'exit_time': df.index[i],
                     'side': 'long' if position == 1 else 'short',
                     'entry_price': entry_price,
                     'exit_price': exit_price,
-                    'pnl': pnl
+                    'quantity': position_value / entry_price,
+                    'pnl': pnl,
+                    'pnl_pct': pnl_pct,
+                    'commission': pnl * self.commission,
+                    'holding_period': 0
                 })
 
                 position = 0
@@ -753,18 +760,25 @@ class BacktestEngine:
         if not self.trades:
             return pd.DataFrame()
 
-        return pd.DataFrame([{
-            'entry_time': t.entry_time,
-            'exit_time': t.exit_time,
-            'side': t.side,
-            'entry_price': t.entry_price,
-            'exit_price': t.exit_price,
-            'quantity': t.quantity,
-            'pnl': t.pnl,
-            'pnl_pct': t.pnl_pct,
-            'commission': t.commission,
-            'holding_period': t.holding_period
-        } for t in self.trades])
+        # Handle both Trade dataclass and dict formats
+        def extract_trade(t):
+            if isinstance(t, dict):
+                return t
+            else:
+                return {
+                    'entry_time': t.entry_time,
+                    'exit_time': t.exit_time,
+                    'side': t.side,
+                    'entry_price': t.entry_price,
+                    'exit_price': t.exit_price,
+                    'quantity': t.quantity,
+                    'pnl': t.pnl,
+                    'pnl_pct': t.pnl_pct,
+                    'commission': t.commission,
+                    'holding_period': t.holding_period
+                }
+
+        return pd.DataFrame([extract_trade(t) for t in self.trades])
 
     def get_results_summary(self) -> Dict:
         """Get comprehensive results summary"""

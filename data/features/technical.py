@@ -136,7 +136,7 @@ class TechnicalIndicators:
         ema_slow = self.ema(column, slow)
 
         macd_line = ema_fast - ema_slow
-        signal_line = self.ema(macd_line, signal)
+        signal_line = self.ema(macd_line, signal) if isinstance(signal, str) else macd_line.ewm(span=signal, adjust=False).mean()
         histogram = macd_line - signal_line
 
         return macd_line, signal_line, histogram
