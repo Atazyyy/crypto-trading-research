@@ -326,7 +326,8 @@ class BacktestEngine:
         self,
         df: pd.DataFrame,
         signals: pd.Series,
-        initial_capital: Optional[float] = None
+        initial_capital: Optional[float] = None,
+        position_size_pct: float = 1.0  # 100% of capital per trade
     ) -> pd.DataFrame:
         """
         Run vectorized backtest using pre-computed signals.
@@ -335,6 +336,7 @@ class BacktestEngine:
             df: OHLCV data
             signals: Trading signals (-1, 0, 1)
             initial_capital: Override initial capital
+            position_size_pct: Percentage of capital per trade (0.0 to 1.0)
 
         Returns:
             DataFrame with backtest results
@@ -350,51 +352,82 @@ class BacktestEngine:
 
         entry_price = 0.0
         entry_time = None
+        entry_quantity = 0.0  # Number of units
+        position_cost = 0.0   # Capital used for position
 
         for i in range(1, len(df)):
             current_price = df['close'].iloc[i]
-            signal = signals.iloc[i]
+            signal = signals.iloc[i] if i < len(signals) else 0
 
-            # Update equity
-            if position != 0:
+            # Calculate current position value
+            if position != 0 and entry_quantity > 0:
                 if position == 1:
-                    equity.append(capital + (current_price - entry_price) * position_value)
+                    current_value = entry_quantity * current_price
                 else:
-                    equity.append(capital + (entry_price - current_price) * position_value)
+                    current_value = entry_quantity * entry_price + entry_quantity * (entry_price - current_price)
+                unrealized_pnl = current_value - position_cost
+                equity.append(capital + unrealized_pnl + position_cost)
             else:
                 equity.append(capital)
 
-            # Signal logic
+            # Signal logic - Enter position
             if signal == 1 and position == 0:
                 # Enter long
-                position_value = capital * self.leverage
                 position = 1
                 entry_price = current_price * (1 + self.slippage)
+
+                # Calculate quantity based on position size percentage
+                available_capital = capital * position_size_pct
+                position_cost = available_capital  # Capital allocated
+                entry_quantity = available_capital / entry_price  # Units bought
+
+                # Deduct commission
+                commission_cost = position_cost * self.commission
+                capital -= commission_cost
+
                 entry_time = df.index[i]
-                capital -= entry_price * position_value / current_price * self.commission
 
             elif signal == -1 and position == 0:
                 # Enter short
-                position_value = capital * self.leverage
                 position = -1
                 entry_price = current_price * (1 - self.slippage)
+
+                # Calculate position size
+                available_capital = capital * position_size_pct
+                position_cost = available_capital  # Margin required
+                entry_quantity = available_capital / entry_price  # Units shorted
+
+                # Deduct commission
+                commission_cost = position_cost * self.commission
+                capital -= commission_cost
+
                 entry_time = df.index[i]
-                capital -= entry_price * position_value / current_price * self.commission
 
+            # Exit position
             elif signal == 0 and position != 0:
-                # Exit
-                exit_price = current_price * (1 - self.slippage if position == 1 else 1 + self.slippage)
-
+                # Exit at market price
                 if position == 1:
-                    pnl = (exit_price - entry_price) * position_value / entry_price
+                    exit_price = current_price * (1 - self.slippage)
                 else:
-                    pnl = (entry_price - exit_price) * position_value / entry_price
+                    exit_price = current_price * (1 + self.slippage)
 
-                pnl -= pnl * self.commission
+                # Calculate PnL
+                if position == 1:
+                    # Long: profit when exit > entry
+                    pnl = (exit_price - entry_price) * entry_quantity
+                else:
+                    # Short: profit when exit < entry
+                    pnl = (entry_price - exit_price) * entry_quantity
+
+                # Deduct exit commission
+                exit_commission = pnl * self.commission if pnl > 0 else abs(pnl) * self.commission
+                pnl -= exit_commission
+
+                # Update capital
                 capital += pnl
 
                 # Calculate pnl percentage
-                pnl_pct = (pnl / (entry_price * position_value / entry_price)) * 100 if entry_price > 0 else 0
+                pnl_pct = (pnl / position_cost) * 100 if position_cost > 0 else 0
 
                 trades.append({
                     'entry_time': entry_time,
@@ -402,14 +435,47 @@ class BacktestEngine:
                     'side': 'long' if position == 1 else 'short',
                     'entry_price': entry_price,
                     'exit_price': exit_price,
-                    'quantity': position_value / entry_price,
+                    'quantity': entry_quantity,
                     'pnl': pnl,
                     'pnl_pct': pnl_pct,
-                    'commission': pnl * self.commission,
-                    'holding_period': 0
+                    'commission': exit_commission,
+                    'holding_period': i
                 })
 
                 position = 0
+                entry_quantity = 0.0
+                position_cost = 0.0
+
+        # Close any open position at the end
+        if position != 0:
+            final_price = df['close'].iloc[-1]
+
+            if position == 1:
+                exit_price = final_price * (1 - self.slippage)
+            else:
+                exit_price = final_price * (1 + self.slippage)
+
+            if position == 1:
+                pnl = (exit_price - entry_price) * entry_quantity
+            else:
+                pnl = (entry_price - exit_price) * entry_quantity
+
+            pnl -= abs(pnl) * self.commission
+
+            trades.append({
+                'entry_time': entry_time,
+                'exit_time': df.index[-1],
+                'side': 'long' if position == 1 else 'short',
+                'entry_price': entry_price,
+                'exit_price': exit_price,
+                'quantity': entry_quantity,
+                'pnl': pnl,
+                'pnl_pct': (pnl / position_cost) * 100 if position_cost > 0 else 0,
+                'commission': abs(pnl) * self.commission,
+                'holding_period': len(df) - 1
+            })
+
+            capital += pnl
 
         # Calculate final equity
         final_capital = equity[-1]

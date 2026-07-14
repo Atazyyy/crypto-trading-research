@@ -1,19 +1,19 @@
 """
-Sample Data Generator - Generate Synthetic Market Data
+Sample Data Generator - Generate Realistic Synthetic Market Data
 For testing and demonstration without API access
 """
 
 import numpy as np
 import pandas as pd
-from datetime import datetime, timedelta
-from typing import Optional, Tuple
+from datetime import datetime
+from typing import Optional, List
 from loguru import logger
 
 
 class MarketDataGenerator:
     """
     Generate realistic synthetic market data for testing trading strategies.
-    Includes various market regimes (trending, ranging, volatile).
+    Includes various market regimes with realistic price patterns.
     """
 
     def __init__(
@@ -22,14 +22,6 @@ class MarketDataGenerator:
         volatility: float = 0.02,
         seed: Optional[int] = None
     ):
-        """
-        Initialize generator.
-
-        Args:
-            initial_price: Starting price
-            volatility: Daily volatility (standard deviation of returns)
-            seed: Random seed for reproducibility
-        """
         self.initial_price = initial_price
         self.volatility = volatility
         self.rng = np.random.default_rng(seed)
@@ -41,18 +33,7 @@ class MarketDataGenerator:
         trend: str = 'random',
         include_patterns: bool = True
     ) -> pd.DataFrame:
-        """
-        Generate synthetic OHLCV data.
-
-        Args:
-            n_days: Number of days
-            timeframe: Timeframe (1m, 5m, 1h, 1d)
-            trend: Market regime ('trending', 'ranging', 'volatile', 'random')
-            include_patterns: Include candlestick patterns
-
-        Returns:
-            DataFrame with OHLCV data
-        """
+        """Generate synthetic OHLCV data with realistic patterns."""
         logger.info(f"Generating {n_days} days of {timeframe} data...")
 
         # Convert timeframe to periods per day
@@ -65,16 +46,10 @@ class MarketDataGenerator:
         n_periods = n_days * periods_per_day
 
         # Generate timestamps
-        if periods_per_day == 1:
-            dates = pd.date_range(end=datetime.now(), periods=n_days, freq='D')
-        else:
-            dates = pd.date_range(end=datetime.now(), periods=n_periods, freq=timeframe)
+        dates = pd.date_range(end=datetime.now(), periods=n_periods, freq=timeframe)
 
-        # Generate returns based on trend
-        returns = self._generate_returns(n_periods, trend)
-
-        # Generate prices using geometric Brownian motion
-        prices = self.initial_price * np.exp(np.cumsum(returns))
+        # Generate prices with realistic patterns
+        prices = self._generate_realistic_prices(n_periods, trend, periods_per_day)
 
         # Generate OHLC
         ohlc = self._generate_ohlc_from_prices(prices)
@@ -89,63 +64,168 @@ class MarketDataGenerator:
         }, index=dates)
 
         logger.info(f"Generated {len(df)} candles")
-
         return df
 
-    def _generate_returns(self, n_periods: int, trend: str) -> np.ndarray:
-        """Generate returns based on market regime"""
-        dt = 1 / (252 * 24)  # Intraday time step
+    def _generate_realistic_prices(
+        self,
+        n_periods: int,
+        trend: str,
+        periods_per_day: int
+    ) -> np.ndarray:
+        """Generate prices with realistic market behavior"""
+        dt = 1 / (252 * periods_per_day)
 
         if trend == 'trending':
-            # Strong upward trend
-            drift = 0.0005  # Daily drift
-            shock = self.rng.normal(0, self.volatility * np.sqrt(dt), n_periods)
-            returns = drift + shock
-
+            prices = self._generate_trending_market(n_periods, dt)
         elif trend == 'bearish':
-            # Downward trend
-            drift = -0.0003
-            shock = self.rng.normal(0, self.volatility * np.sqrt(dt), n_periods)
-            returns = drift + shock
-
+            prices = self._generate_bearish_market(n_periods, dt)
         elif trend == 'volatile':
-            # High volatility
-            drift = 0
-            shock = self.rng.normal(0, self.volatility * 1.5 * np.sqrt(dt), n_periods)
-            returns = shock
-
+            prices = self._generate_volatile_market(n_periods, dt)
         elif trend == 'ranging':
-            # Mean-reverting (ranging)
-            drift = 0
-            returns = self.rng.normal(0, self.volatility * 0.7 * np.sqrt(dt), n_periods)
+            prices = self._generate_ranging_market(n_periods)
+        elif trend == 'bull_flag':
+            prices = self._generate_bull_flag(n_periods)
+        else:
+            prices = self._generate_random_walk(n_periods, dt)
 
-        else:  # 'random'
-            # Random walk
-            drift = 0
-            returns = self.rng.normal(0, self.volatility * np.sqrt(dt), n_periods)
+        return prices
 
-        return returns
+    def _generate_trending_market(self, n_periods: int, dt: float) -> np.ndarray:
+        """Generate trending market with clear trends"""
+        prices = np.zeros(n_periods)
+        prices[0] = self.initial_price
 
-    def _generate_ohlc_from_prices(
-        self,
-        close_prices: np.ndarray
-    ) -> dict:
-        """Generate OHLC from close prices"""
+        # Trend direction
+        trend_direction = 1  # Uptrend
+
+        for i in range(1, n_periods):
+            # Drift with momentum
+            drift = 0.0004 * trend_direction
+            shock = self.rng.normal(0, self.volatility * np.sqrt(dt))
+
+            # Add some momentum
+            if i > 1:
+                momentum = 0.1 * (prices[i-1] - prices[i-2]) / prices[i-2]
+            else:
+                momentum = 0
+
+            ret = drift + shock + momentum
+            prices[i] = prices[i-1] * (1 + ret)
+
+        return prices
+
+    def _generate_bearish_market(self, n_periods: int, dt: float) -> np.ndarray:
+        """Generate bearish market"""
+        prices = np.zeros(n_periods)
+        prices[0] = self.initial_price
+
+        drift = -0.0003
+
+        for i in range(1, n_periods):
+            shock = self.rng.normal(0, self.volatility * 1.1 * np.sqrt(dt))
+            ret = drift + shock
+            prices[i] = prices[i-1] * (1 + ret)
+
+        return prices
+
+    def _generate_volatile_market(self, n_periods: int, dt: float) -> np.ndarray:
+        """Generate volatile market with big swings"""
+        prices = np.zeros(n_periods)
+        prices[0] = self.initial_price
+
+        for i in range(1, n_periods):
+            # Higher volatility
+            shock = self.rng.normal(0, self.volatility * 2 * np.sqrt(dt))
+
+            # Occasional big moves
+            if self.rng.random() < 0.05:
+                shock += self.rng.choice([-1, 1]) * self.volatility * 3
+
+            prices[i] = prices[i-1] * (1 + shock)
+
+        return prices
+
+    def _generate_ranging_market(self, n_periods: int) -> np.ndarray:
+        """Generate ranging market with clear support/resistance"""
+        prices = np.zeros(n_periods)
+        prices[0] = self.initial_price
+
+        range_high = self.initial_price * 1.05
+        range_low = self.initial_price * 0.95
+
+        for i in range(1, n_periods):
+            # Mean reversion
+            center = (range_high + range_low) / 2
+            mean_reversion = (center - prices[i-1]) * 0.01
+            random_move = self.rng.normal(0, self.volatility * 0.3)
+
+            ret = mean_reversion / prices[i-1] + random_move
+            prices[i] = prices[i-1] * (1 + ret)
+
+        return prices
+
+    def _generate_bull_flag(self, n_periods: int) -> np.ndarray:
+        """Generate bull flag pattern"""
+        prices = np.zeros(n_periods)
+        prices[0] = self.initial_price
+
+        # Phase 1: Strong uptrend (pole)
+        pole_end = n_periods // 4
+        for i in range(1, pole_end):
+            ret = self.rng.normal(0.0008, self.volatility * np.sqrt(1/252))
+            prices[i] = prices[i-1] * (1 + ret)
+
+        pole_height = prices[pole_end - 1] - prices[0]
+
+        # Phase 2: Consolidation (flag)
+        flag_end = n_periods // 2
+        for i in range(pole_end, flag_end):
+            # Price drifts down slightly
+            ret = self.rng.normal(-0.0001, self.volatility * 0.5 * np.sqrt(1/252))
+            prices[i] = prices[i-1] * (1 + ret)
+
+        # Phase 3: Continuation
+        for i in range(flag_end, n_periods):
+            ret = self.rng.normal(0.0005, self.volatility * np.sqrt(1/252))
+            prices[i] = prices[i-1] * (1 + ret)
+
+        return prices
+
+    def _generate_random_walk(self, n_periods: int, dt: float) -> np.ndarray:
+        """Generate random walk"""
+        prices = np.zeros(n_periods)
+        prices[0] = self.initial_price
+
+        for i in range(1, n_periods):
+            ret = self.rng.normal(0, self.volatility * np.sqrt(dt))
+            prices[i] = prices[i-1] * (1 + ret)
+
+        return prices
+
+    def _generate_ohlc_from_prices(self, close_prices: np.ndarray) -> dict:
+        """Generate OHLC from close prices with realistic wicks"""
         n = len(close_prices)
 
-        # Calculate open-high-low-close
+        # Open prices
         open_prices = np.roll(close_prices, 1)
-        open_prices[0] = close_prices[0] * 0.99
+        open_prices[0] = close_prices[0] * self.rng.uniform(0.99, 1.01)
 
-        # High and low with some randomness
-        high_offset = np.abs(self.rng.normal(0, 0.005, n)) * close_prices
-        low_offset = np.abs(self.rng.normal(0, 0.005, n)) * close_prices
+        # High and low with realistic wicks
+        high_prices = np.zeros(n)
+        low_prices = np.zeros(n)
 
-        high_prices = np.maximum.reduce([close_prices, open_prices]) + high_offset
-        low_prices = np.minimum.reduce([close_prices, open_prices]) - low_offset
-
-        # Ensure OHLC relationships are valid
         for i in range(n):
+            wick_factor = self.rng.uniform(0.002, 0.01)
+
+            high_prices[i] = close_prices[i] * (1 + wick_factor)
+            low_prices[i] = close_prices[i] * (1 - wick_factor)
+
+            # Sometimes open is extreme
+            if self.rng.random() > 0.6:
+                high_prices[i] = max(high_prices[i], open_prices[i])
+                low_prices[i] = min(low_prices[i], open_prices[i])
+
+            # Ensure valid OHLC
             high_prices[i] = max(high_prices[i], close_prices[i], open_prices[i])
             low_prices[i] = min(low_prices[i], close_prices[i], open_prices[i])
 
@@ -157,108 +237,71 @@ class MarketDataGenerator:
         }
 
     def _generate_volume(self, n_periods: int) -> np.ndarray:
-        """Generate realistic volume data"""
-        # Base volume with random variation
-        base_volume = 1000000  # 1M base
+        """Generate realistic volume"""
+        base_volume = 1000000
         volume = self.rng.lognormal(
             mean=np.log(base_volume),
             sigma=0.5,
             size=n_periods
-        )
+        ).astype(int)
 
-        return volume.astype(int)
+        # Volume spikes
+        for _ in range(n_periods // 20):
+            spike_idx = self.rng.integers(0, n_periods)
+            volume[spike_idx] *= self.rng.uniform(3, 8)
 
-    def add_candlestick_patterns(self, df: pd.DataFrame) -> pd.DataFrame:
-        """Add candlestick pattern labels"""
-        # Doji
-        body = abs(df['close'] - df['open'])
-        wick = df['high'] - df['low']
-        df['pattern_doji'] = body < (0.1 * wick)
-
-        # Hammer
-        lower_wick = df[['open', 'close']].min(axis=1) - df['low']
-        upper_wick = df['high'] - df[['open', 'close']].max(axis=1)
-        df['pattern_hammer'] = (
-            (lower_wick > 2 * body) &
-            (upper_wick < 0.3 * body) &
-            (df['close'] > df['open'])
-        )
-
-        # Engulfing
-        df['pattern_engulfing_bullish'] = (
-            (df['close'].shift(1) < df['open'].shift(1)) &
-            (df['close'] > df['open']) &
-            (df['close'] > df['open'].shift(1)) &
-            (df['open'] < df['close'].shift(1))
-        )
-
-        return df
+        return volume
 
 
-def generate_test_dataset(
-    symbol: str = 'BTCUSDT',
-    timeframes: list = None,
-    n_days: int = 365
-) -> dict:
-    """
-    Generate complete test dataset for multiple timeframes.
-
-    Args:
-        symbol: Symbol name
-        timeframes: List of timeframes
-        n_days: Days per timeframe
-
-    Returns:
-        Dict mapping timeframe to DataFrame
-    """
+def generate_test_dataset(symbol: str = 'BTCUSDT', timeframes: List[str] = None) -> dict:
+    """Generate complete test dataset"""
     if timeframes is None:
         timeframes = ['1m', '5m', '1h', '4h', '1d']
 
     logger.info(f"Generating test dataset for {symbol}")
 
-    generator = MarketDataGenerator(initial_price=30000, volatility=0.025, seed=42)
+    patterns = {
+        '1d': 'bull_flag',
+        '4h': 'trending',
+        '1h': 'ranging',
+        '5m': 'volatile',
+        '1m': 'random'
+    }
 
     datasets = {}
     for tf in timeframes:
         logger.info(f"Generating {tf} data...")
 
-        # Different characteristics per timeframe
-        if tf == '1d':
-            df = generator.generate_ohlcv(n_days=n_days, timeframe=tf, trend='trending')
-        elif tf in ['4h', '1h']:
-            df = generator.generate_ohlcv(n_days=n_days, timeframe=tf, trend='random')
-        else:
-            df = generator.generate_ohlcv(n_days=min(n_days, 30), timeframe=tf, trend='volatile')
+        n_days = 30 if tf in ['1m', '5m'] else 365
+
+        generator = MarketDataGenerator(
+            initial_price=30000,
+            volatility=0.025,
+            seed=hash(symbol + tf) % 10000
+        )
+
+        pattern = patterns.get(tf, 'random')
+
+        df = generator.generate_ohlcv(
+            n_days=n_days,
+            timeframe=tf,
+            trend=pattern
+        )
 
         datasets[tf] = df
-
-    logger.info(f"Generated {len(datasets)} timeframes")
 
     return datasets
 
 
-def save_test_data(datasets: dict, output_dir: str = 'data/test') -> None:
-    """Save test datasets to CSV"""
-    from pathlib import Path
-    import os
-
-    output_path = Path(output_dir)
-    output_path.mkdir(parents=True, exist_ok=True)
-
-    for tf, df in datasets.items():
-        filepath = output_path / f"sample_{tf}.csv"
-        df.to_csv(filepath)
-        logger.info(f"Saved {filepath}")
-
-
 # Example usage
 if __name__ == '__main__':
-    # Generate sample data
     generator = MarketDataGenerator(initial_price=30000, seed=42)
-    df = generator.generate_ohlcv(n_days=365, timeframe='1d', trend='trending')
 
-    # Save
-    df.to_csv('data/sample_1d.csv')
-    print(f"Generated {len(df)} candles")
-    print(df.head())
-    print(f"\nPrice range: ${df['low'].min():.2f} - ${df['high'].max():.2f}")
+    patterns = ['trending', 'ranging', 'volatile', 'bull_flag']
+    for pattern in patterns:
+        df = generator.generate_ohlcv(n_days=100, timeframe='1d', trend=pattern)
+        print(f"\n{pattern.upper()} Market:")
+        print(f"  Start: ${df['close'].iloc[0]:.2f}")
+        print(f"  End:   ${df['close'].iloc[-1]:.2f}")
+        print(f"  High:  ${df['high'].max():.2f}")
+        print(f"  Low:   ${df['low'].min():.2f}")
